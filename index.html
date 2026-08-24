@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>성령의 아홉 가지 열매 · 실시간 투표</title>
+
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Gowun+Batang:wght@400;700&display=swap" rel="stylesheet">
+
+<script src="https://unpkg.com/mqtt/dist/mqtt.min.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/davidshimjs/qrcodejs/qrcode.min.js"></script>
+
+<style>
+  :root{
+    --ink:#0C1712; --parch:#EDE4CE; --parch-dim:rgba(237,228,206,.55);
+    --line:rgba(226,214,184,.16); --amber:#F2C14E; --leaf:#79D0A2; --clay:#C77D5A;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    background:radial-gradient(120% 80% at 50% -10%, #1B3A31 0%, transparent 60%),
+               radial-gradient(90% 70% at 110% 110%, #23372B 0%, transparent 55%), var(--ink);
+    color:var(--parch);font-family:Pretendard,-apple-system,system-ui,sans-serif;overflow-x:hidden;
+  }
+  .eyebrow{font-size:clamp(11px,1vw,14px);letter-spacing:.26em;text-transform:uppercase;color:var(--amber);font-weight:600}
+  .pill{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:999px;
+        padding:7px 14px;font-size:clamp(11px,.95vw,14px);color:var(--parch-dim);background:rgba(255,255,255,.03)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--clay);transition:background .3s}
+  .dot.on{background:var(--leaf);box-shadow:0 0 0 4px rgba(121,208,162,.18)}
+  button.ghost{font-family:inherit;font-size:clamp(11px,.95vw,14px);color:var(--parch-dim);
+    background:rgba(255,255,255,.03);border:1px solid var(--line);border-radius:999px;padding:7px 14px;cursor:pointer;transition:.18s}
+  button.ghost:hover{color:var(--parch);border-color:var(--amber)}
+  button.ghost:focus-visible,.opt:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+
+  /* ─────────── 전광판 화면 ─────────── */
+  #display{min-height:100vh;padding:clamp(14px,2vw,28px);display:flex;flex-direction:column;gap:clamp(12px,1.6vh,20px)}
+  #display header{display:flex;align-items:flex-end;justify-content:space-between;gap:20px;flex-wrap:wrap}
+  #display h1{font-family:'Gowun Batang',serif;font-weight:700;font-size:clamp(24px,3.4vw,46px);line-height:1.1;margin-top:6px}
+  #display h1 em{font-style:normal;color:var(--amber)}
+  .meta{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .total{font-variant-numeric:tabular-nums;color:var(--parch);font-weight:700}
+  .stage{flex:1;display:grid;grid-template-columns:1fr clamp(190px,17vw,260px);gap:clamp(14px,1.6vw,26px);min-height:0}
+  .orchard{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,1fr);gap:clamp(8px,1vw,16px);min-height:0}
+  .fruit{position:relative;border:1px solid var(--line);border-radius:18px;
+    background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:8px;overflow:hidden;min-height:0;transition:border-color .5s}
+  .fruit::after{content:"";position:absolute;inset:auto 0 0 0;height:60%;
+    background:radial-gradient(60% 100% at 50% 100%, rgba(242,193,78,.20), transparent 70%);
+    opacity:var(--glow,0);transition:opacity .6s ease;pointer-events:none}
+  .fruit.lead{border-color:rgba(242,193,78,.55)}
+  .rank{position:absolute;top:10px;left:12px;font-size:clamp(10px,.9vw,13px);letter-spacing:.18em;color:var(--parch-dim);font-weight:600}
+  .fruit.lead .rank{color:var(--amber)}
+  .icon{line-height:1;font-size:clamp(26px,3.6vw,52px);transform:scale(var(--s,.55));transform-origin:center bottom;
+    transition:transform .55s cubic-bezier(.22,1.2,.36,1),filter .55s;
+    filter:grayscale(var(--gray,.75)) opacity(var(--op,.4));will-change:transform}
+  .fruit.bump .icon{animation:pop .5s cubic-bezier(.22,1.4,.36,1)}
+  @keyframes pop{0%{transform:scale(calc(var(--s,.55)*.86))}60%{transform:scale(calc(var(--s,.55)*1.1))}100%{transform:scale(var(--s,.55))}}
+  .name{font-family:'Gowun Batang',serif;font-size:clamp(13px,1.35vw,22px);margin-top:clamp(4px,.8vh,10px)}
+  .count{font-size:clamp(15px,1.7vw,26px);font-weight:800;font-variant-numeric:tabular-nums;color:var(--amber);letter-spacing:-.02em}
+  .count.zero{color:var(--parch-dim);font-weight:500}
+  .bar{width:min(72%,150px);height:3px;border-radius:2px;background:rgba(255,255,255,.09);margin-top:6px;overflow:hidden}
+  .bar i{display:block;height:100%;width:var(--w,0%);background:var(--amber);border-radius:2px;transition:width .6s cubic-bezier(.22,1,.36,1)}
+  .rail{border:1px solid var(--line);border-radius:18px;background:rgba(255,255,255,.03);
+    padding:clamp(12px,1.2vw,18px);display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center}
+  .rail h2{font-size:clamp(12px,1vw,15px);letter-spacing:.2em;color:var(--amber);font-weight:600;text-transform:uppercase}
+  .qr{background:#fff;padding:10px;border-radius:12px;line-height:0}
+  .qr img,.qr canvas{display:block;width:100%;height:auto;max-width:190px}
+  .rail p{font-size:clamp(11px,.95vw,13px);color:var(--parch-dim);line-height:1.55}
+  .url{font-size:10px;color:var(--parch-dim);word-break:break-all;border-top:1px solid var(--line);padding-top:10px;width:100%}
+  .rail .spacer{flex:1}
+
+  /* ─────────── 투표 화면 ─────────── */
+  #voter{min-height:100dvh;padding:22px 18px calc(22px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:18px}
+  #voter .top{text-align:center}
+  #voter h1{font-family:'Gowun Batang',serif;font-size:23px;margin-top:8px;line-height:1.3}
+  #voter .sub{font-size:13px;color:var(--parch-dim);margin-top:8px}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;flex:1;align-content:center}
+  .opt{font-family:inherit;color:var(--parch);cursor:pointer;border:1px solid var(--line);border-radius:16px;
+    background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,.015));
+    padding:14px 6px 12px;display:flex;flex-direction:column;align-items:center;gap:6px;position:relative;
+    transition:transform .16s,border-color .2s,background .2s}
+  .opt:active{transform:scale(.95)}
+  .opt .no{position:absolute;top:8px;left:10px;font-size:10px;letter-spacing:.14em;color:var(--parch-dim);font-weight:600}
+  .opt .ic{font-size:30px;line-height:1}
+  .opt .nm{font-family:'Gowun Batang',serif;font-size:14px}
+  .opt[aria-pressed="true"]{border-color:var(--amber);background:linear-gradient(180deg,rgba(242,193,78,.22),rgba(242,193,78,.06))}
+  .opt[aria-pressed="true"] .no{color:var(--amber)}
+  #voter .foot{text-align:center;display:flex;flex-direction:column;gap:8px;align-items:center}
+  .status{font-size:14px;min-height:22px;font-weight:600;display:inline-flex;align-items:center;gap:8px;color:var(--parch-dim)}
+  .status.ok{color:var(--leaf)}
+  .status.ok .dot{background:var(--leaf)}
+  .hint{font-size:12px;color:var(--parch-dim)}
+
+  @media (max-width:820px){
+    .stage{grid-template-columns:1fr;grid-template-rows:auto auto}
+    .rail{flex-direction:row;text-align:left;align-items:center}
+    .qr img,.qr canvas{max-width:120px}
+    .url{border-top:none;border-left:1px solid var(--line);padding:0 0 0 12px}
+  }
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- 전광판 -->
+<section id="display" hidden>
+  <header>
+    <div>
+      <div class="eyebrow">수원국제교회 · 안식일학교</div>
+      <h1>성령의 <em>아홉 가지</em> 열매</h1>
+    </div>
+    <div class="meta">
+      <span class="pill"><span class="dot" id="dDot"></span><span id="dConn">연결 중</span></span>
+      <span class="pill">방 코드 <b id="dRoom">—</b></span>
+      <span class="pill">참여 <b class="total" id="dTotal">0</b>명</span>
+      <button class="ghost" id="fsBtn">전체화면</button>
+      <button class="ghost" id="resetBtn">집계 초기화</button>
+    </div>
+  </header>
+  <div class="stage">
+    <div class="orchard" id="orchard"></div>
+    <aside class="rail">
+      <h2>QR 스캔</h2>
+      <div class="qr" id="qr"></div>
+      <p>휴대폰으로 스캔하면<br>아홉 가지 중 하나를 고를 수 있습니다.</p>
+      <div class="spacer"></div>
+      <div class="url" id="urlText"></div>
+    </aside>
+  </div>
+</section>
+
+<!-- 투표 -->
+<section id="voter" hidden>
+  <div class="top">
+    <div class="eyebrow">수원국제교회 · 안식일학교</div>
+    <h1>오늘 내게 가장 필요한<br>한 가지를 고르세요</h1>
+    <div class="sub">한 번에 하나만 선택됩니다. 다시 누르면 바뀝니다.</div>
+  </div>
+  <div class="grid" id="grid"></div>
+  <div class="foot">
+    <div class="status" id="vStatus"><span class="dot"></span><span id="vStatusText">연결 중…</span></div>
+    <div class="hint">선택은 앞 화면에 바로 반영됩니다.</div>
+  </div>
+</section>
+
+<script>
+/* ===================================================================
+   ⚙️  설정 — 이 배열 하나만 고치면 두 화면에 함께 반영됩니다.
+   =================================================================== */
+const ITEMS = [
+  { icon:'❤️', name:'사랑' },
+  { icon:'😊', name:'희락' },
+  { icon:'🕊️', name:'화평' },
+  { icon:'⏳', name:'오래 참음' },
+  { icon:'🤝', name:'자비' },
+  { icon:'🌱', name:'양선' },
+  { icon:'🛡️', name:'충성' },
+  { icon:'🐑', name:'온유' },
+  { icon:'⚖️', name:'절제' },
+];
+
+const BROKER  = 'wss://broker.emqx.io:8084/mqtt';   // 인터넷 공개 브로커 (같은 와이파이 필요 없음)
+const params  = new URLSearchParams(location.search);
+const ROOM    = params.get('room') || 'swic9';
+const IS_VOTE = params.get('v') === '1';
+const BASE    = 'swic/fruit9/' + ROOM;
+const T_VOTE  = BASE + '/vote';
+const T_STATE = BASE + '/state';
+const T_RESET = BASE + '/reset';
+
+const client = mqtt.connect(BROKER, {
+  clientId: (IS_VOTE ? 'vote-' : 'disp-') + Math.random().toString(16).slice(2,10),
+  keepalive: 30, reconnectPeriod: 2000, connectTimeout: 8000, clean: true,
+});
+
+IS_VOTE ? startVoter() : startDisplay();
+
+/* ══════════════════ 전광판 ══════════════════ */
+function startDisplay(){
+  document.getElementById('display').hidden = false;
+
+  const orchard = document.getElementById('orchard');
+  ITEMS.forEach((it,i) => {
+    const el = document.createElement('div');
+    el.className = 'fruit';
+    el.innerHTML = `<span class="rank">${String(i+1).padStart(2,'0')}</span>
+      <span class="icon">${it.icon}</span><span class="name">${it.name}</span>
+      <span class="count zero">0</span><span class="bar"><i></i></span>`;
+    orchard.appendChild(el);
+  });
+  const cells = [...orchard.children].map(el => ({
+    el, icon: el.querySelector('.icon'), count: el.querySelector('.count'), bar: el.querySelector('.bar i')
+  }));
+
+  // QR — 이 페이지 주소에 ?v=1 만 붙인 링크
+  const voteURL = location.origin + location.pathname + '?v=1&room=' + encodeURIComponent(ROOM);
+  document.getElementById('urlText').textContent = voteURL;
+  document.getElementById('dRoom').textContent = ROOM;
+  const box = document.getElementById('qr');
+  if (window.QRCode) {
+    new QRCode(box, { text: voteURL, width: 380, height: 380, correctLevel: QRCode.CorrectLevel.M });
+  } else {
+    const img = new Image(); img.alt = 'QR 코드';
+    img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=380x380&data=' + encodeURIComponent(voteURL);
+    box.appendChild(img);
+  }
+
+  const votes = new Map();          // 참여자 id → 선택 번호 (재투표 시 덮어씀)
+  let prev = ITEMS.map(() => 0);
+
+  function render(){
+    const counts = ITEMS.map(() => 0);
+    for (const c of votes.values()) if (c >= 1 && c <= ITEMS.length) counts[c-1]++;
+    const total = counts.reduce((a,b) => a+b, 0);
+    const max = Math.max(...counts, 1);
+    document.getElementById('dTotal').textContent = total;
+
+    counts.forEach((n,i) => {
+      const c = cells[i], t = n / max;
+      c.icon.style.setProperty('--s', (n === 0 ? 0.55 : 0.72 + 0.68*t).toFixed(3));
+      c.icon.style.setProperty('--gray', n === 0 ? .8 : (0.5 - 0.5*t).toFixed(2));
+      c.icon.style.setProperty('--op',   n === 0 ? .35 : (0.6 + 0.4*t).toFixed(2));
+      c.el.style.setProperty('--glow',   n === 0 ? 0 : (0.25 + 0.75*t).toFixed(2));
+      c.el.classList.toggle('lead', n > 0 && n === max);
+      c.count.textContent = n;
+      c.count.classList.toggle('zero', n === 0);
+      c.bar.style.setProperty('--w', total ? (n/total*100).toFixed(1)+'%' : '0%');
+      if (n > prev[i]) { c.el.classList.remove('bump'); void c.el.offsetWidth; c.el.classList.add('bump'); }
+    });
+    prev = counts;
+  }
+  render();
+
+  const dot = document.getElementById('dDot'), conn = document.getElementById('dConn');
+  client.on('connect', () => {
+    dot.classList.add('on'); conn.textContent = '연결됨';
+    client.subscribe([T_VOTE, T_STATE, T_RESET], { qos:0 });
+  });
+  client.on('reconnect', () => { dot.classList.remove('on'); conn.textContent = '재연결 중'; });
+  client.on('close',     () => { dot.classList.remove('on'); conn.textContent = '연결 끊김'; });
+  client.on('error',     e  => { conn.textContent = '연결 오류'; console.error(e); });
+
+  client.on('message', (topic, payload) => {
+    let msg; try { msg = JSON.parse(payload.toString()); } catch { return; }
+    if (topic === T_VOTE && msg.id && msg.choice) { votes.set(msg.id, Number(msg.choice)); render(); publishState(); }
+    if (topic === T_STATE && msg.voters) {
+      for (const [id, ch] of Object.entries(msg.voters)) votes.set(id, Number(ch));
+      render();
+    }
+    if (topic === T_RESET) { votes.clear(); render(); }
+  });
+
+  let timer = null;
+  function publishState(){                       // 새로고침해도 집계가 살아남도록 retain
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      client.publish(T_STATE, JSON.stringify({ voters: Object.fromEntries(votes) }), { qos:0, retain:true });
+    }, 400);
+  }
+
+  document.getElementById('resetBtn').onclick = () => {
+    if (!confirm('집계를 0으로 되돌릴까요?')) return;
+    votes.clear(); render();
+    client.publish(T_STATE, JSON.stringify({ voters:{} }), { qos:0, retain:true });
+    client.publish(T_RESET, JSON.stringify({ ts: Date.now() }), { qos:0 });
+  };
+  document.getElementById('fsBtn').onclick = () => {
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  };
+}
+
+/* ══════════════════ 투표 ══════════════════ */
+function startVoter(){
+  document.getElementById('voter').hidden = false;
+
+  let ME;                                        // 같은 사람이 다시 눌러도 표가 늘지 않도록
+  try {
+    ME = localStorage.getItem('swic9-id');
+    if (!ME) { ME = 'v-' + Math.random().toString(16).slice(2,10); localStorage.setItem('swic9-id', ME); }
+  } catch { ME = 'v-' + Math.random().toString(16).slice(2,10); }
+
+  const grid = document.getElementById('grid');
+  ITEMS.forEach((it,i) => {
+    const b = document.createElement('button');
+    b.className = 'opt'; b.type = 'button'; b.setAttribute('aria-pressed','false');
+    b.innerHTML = `<span class="no">${String(i+1).padStart(2,'0')}</span>
+      <span class="ic">${it.icon}</span><span class="nm">${it.name}</span>`;
+    b.onclick = () => choose(i+1);
+    grid.appendChild(b);
+  });
+  const opts = [...grid.children];
+
+  const statusEl = document.getElementById('vStatus'), statusText = document.getElementById('vStatusText');
+  let connected = false, pending = null, myChoice = 0;
+
+  const setStatus = (text, ok) => {
+    statusText.textContent = text;
+    statusEl.className = 'status' + (ok ? ' ok' : '');
+  };
+
+  function choose(n){
+    myChoice = n;
+    opts.forEach((b,i) => b.setAttribute('aria-pressed', String(i+1 === n)));
+    if (!connected) { pending = n; setStatus('연결을 기다리는 중…', false); return; }
+    send(n);
+  }
+  function send(n){
+    client.publish(T_VOTE, JSON.stringify({ id: ME, choice: n, ts: Date.now() }), { qos:0 }, err => {
+      if (err) return setStatus('전송 실패 — 다시 눌러 주세요', false);
+      setStatus(`‘${ITEMS[n-1].name}’ 선택 완료`, true);
+      if (navigator.vibrate) navigator.vibrate(18);
+    });
+  }
+
+  client.on('connect', () => {
+    connected = true;
+    client.subscribe(T_RESET, { qos:0 });
+    if (pending) { const n = pending; pending = null; send(n); }
+    else if (myChoice) send(myChoice);
+    else setStatus('준비됐습니다 — 하나를 누르세요', true);
+  });
+  client.on('reconnect', () => { connected = false; setStatus('재연결 중…', false); });
+  client.on('close',     () => { connected = false; setStatus('연결이 끊겼습니다', false); });
+  client.on('error',     e  => { setStatus('연결 오류', false); console.error(e); });
+
+  client.on('message', topic => {
+    if (topic !== T_RESET) return;
+    myChoice = 0;
+    opts.forEach(b => b.setAttribute('aria-pressed','false'));
+    setStatus('새 투표가 시작됐습니다 — 다시 골라 주세요', true);
+  });
+}
+</script>
+</body>
+</html>
